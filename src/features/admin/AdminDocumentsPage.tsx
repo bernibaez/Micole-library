@@ -112,8 +112,21 @@ export function AdminDocumentsPage() {
 
   const filteredDocs = useMemo(() => {
     const q = normalizeText(search);
+    const activeCat = categoryFilter
+      ? topCategories.find((c) => c.id === categoryFilter) ?? null
+      : null;
+    const activeSubIds = activeCat
+      ? new Set(categories.filter((c) => c.parent_id === activeCat.id).map((c) => c.id))
+      : null;
+
     return docs.filter((d) => {
-      if (categoryFilter && d.category_id !== categoryFilter) return false;
+      if (categoryFilter) {
+        const matchesCat =
+          d.category_id === categoryFilter ||
+          Boolean(d.subcategory_id && activeSubIds?.has(d.subcategory_id)) ||
+          Boolean(activeCat && d.category.toLowerCase() === activeCat.name.toLowerCase());
+        if (!matchesCat) return false;
+      }
       if (typeFilter && d.document_type !== typeFilter) return false;
       if (syncFilter && d.sync_status !== syncFilter) return false;
       if (!q) return true;
@@ -122,7 +135,7 @@ export function AdminDocumentsPage() {
       );
       return hay.includes(q);
     });
-  }, [categoryFilter, docs, search, syncFilter, typeFilter]);
+  }, [categories, categoryFilter, docs, search, syncFilter, topCategories, typeFilter]);
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.adminDocuments });
@@ -497,6 +510,14 @@ export function AdminDocumentsPage() {
           <option value="deleted">Eliminado en Drive</option>
           <option value="error">Con error</option>
         </select>
+
+        {!docsQuery.isLoading && (
+          <span className="h-10 px-3.5 rounded-xl border border-line bg-surface-secondary/70 text-xs font-semibold text-navy inline-flex items-center tabular-nums">
+            {filteredDocs.length === docs.length
+              ? `${docs.length.toLocaleString('es-DO')} documentos`
+              : `${filteredDocs.length.toLocaleString('es-DO')} de ${docs.length.toLocaleString('es-DO')}`}
+          </span>
+        )}
       </div>
 
       {/* Bulk Selection Action Bar */}
