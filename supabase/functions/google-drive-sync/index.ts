@@ -90,37 +90,54 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Mapa de carpetas conocidas en Supabase (drive_folder_id -> metadata)
-    const { data: knownFolders } = await adminClient
-      .from('folders')
-      .select('id, drive_folder_id, category_id, subcategory_id')
-      .not('drive_folder_id', 'is', null);
-
+    // Mapa de carpetas conocidas en Supabase (paginado para soportar miles de registros)
     const folderByDriveId = new Map<
       string,
       { id: string; category_id: string | null; subcategory_id: string | null }
     >();
-    for (const f of knownFolders ?? []) {
-      if (f.drive_folder_id) {
-        folderByDriveId.set(String(f.drive_folder_id), {
-          id: String(f.id),
-          category_id: f.category_id ? String(f.category_id) : null,
-          subcategory_id: f.subcategory_id ? String(f.subcategory_id) : null,
-        });
+    const dbPageSize = 1000;
+    for (let page = 0; page < 500; page += 1) {
+      const from = page * dbPageSize;
+      const to = from + dbPageSize - 1;
+      const { data: folderBatch } = await adminClient
+        .from('folders')
+        .select('id, drive_folder_id, category_id, subcategory_id')
+        .not('drive_folder_id', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to);
+
+      const rows = folderBatch ?? [];
+      for (const f of rows) {
+        if (f.drive_folder_id) {
+          folderByDriveId.set(String(f.drive_folder_id), {
+            id: String(f.id),
+            category_id: f.category_id ? String(f.category_id) : null,
+            subcategory_id: f.subcategory_id ? String(f.subcategory_id) : null,
+          });
+        }
       }
+      if (rows.length < dbPageSize) break;
     }
 
-    // Mapa de documentos ya rastreados por drive_file_id
-    const { data: knownDocs } = await adminClient
-      .from('documents')
-      .select('id, drive_file_id')
-      .not('drive_file_id', 'is', null);
-
+    // Mapa de documentos ya rastreados por drive_file_id (paginado para superar el límite de 1,000 filas)
     const docByDriveId = new Map<string, string>();
-    for (const d of knownDocs ?? []) {
-      if (d.drive_file_id) {
-        docByDriveId.set(String(d.drive_file_id), String(d.id));
+    for (let page = 0; page < 500; page += 1) {
+      const from = page * dbPageSize;
+      const to = from + dbPageSize - 1;
+      const { data: docBatch } = await adminClient
+        .from('documents')
+        .select('id, drive_file_id')
+        .not('drive_file_id', 'is', null)
+        .order('id', { ascending: true })
+        .range(from, to);
+
+      const rows = docBatch ?? [];
+      for (const d of rows) {
+        if (d.drive_file_id) {
+          docByDriveId.set(String(d.drive_file_id), String(d.id));
+        }
       }
+      if (rows.length < dbPageSize) break;
     }
 
     let added = 0;

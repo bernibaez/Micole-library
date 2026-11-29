@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, m } from 'motion/react';
 import {
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Edit3,
   Eye,
@@ -96,6 +98,7 @@ export function AdminDocumentsPage() {
   const [bulkQrOpen, setBulkQrOpen] = useState(false);
   const [extractingCovers, setExtractingCovers] = useState(false);
   const [clearingCovers, setClearingCovers] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
   const lastClickedIndexRef = useRef<number | null>(null);
 
   const topCategories = useMemo(
@@ -159,6 +162,15 @@ export function AdminDocumentsPage() {
       setMoving(false);
     }
   };
+
+  const ADMIN_PAGE_SIZE = 60;
+  const totalTablePages = Math.max(1, Math.ceil(filteredDocs.length / ADMIN_PAGE_SIZE));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const pageStart = (safeTablePage - 1) * ADMIN_PAGE_SIZE;
+  const pagedDocs = useMemo(
+    () => filteredDocs.slice(pageStart, pageStart + ADMIN_PAGE_SIZE),
+    [filteredDocs, pageStart]
+  );
 
   const validSelectedIds = useMemo(() => {
     const existingIds = new Set(docs.map((d) => d.id));
@@ -630,7 +642,8 @@ export function AdminDocumentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line text-sm">
-                {filteredDocs.map((doc, idx) => {
+                {pagedDocs.map((doc, idx) => {
+                  const globalIdx = pageStart + idx;
                   const folderName = doc.folder_id ? folderById.get(doc.folder_id)?.name : null;
                   const validity = getValidityStatusLabel(doc.validity_status);
                   const isSelected = selectedIds.has(doc.id);
@@ -648,14 +661,14 @@ export function AdminDocumentsPage() {
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => {}}
-                          onClick={(e) => handleToggleRow(doc.id, idx, e.shiftKey)}
+                          onClick={(e) => handleToggleRow(doc.id, globalIdx, e.shiftKey)}
                           aria-label={`Seleccionar ${doc.title}`}
                           className="h-4 w-4 rounded border-line-strong accent-navy cursor-pointer align-middle"
                         />
                       </td>
                       <td
                         className="py-3.5 px-4 max-w-[320px] cursor-pointer"
-                        onClick={(e) => handleToggleRow(doc.id, idx, e.shiftKey)}
+                        onClick={(e) => handleToggleRow(doc.id, globalIdx, e.shiftKey)}
                       >
                         <p className="font-semibold text-navy truncate">{doc.title}</p>
                         <p className="text-xs text-ink-muted truncate">
@@ -738,6 +751,43 @@ export function AdminDocumentsPage() {
               </tbody>
             </table>
           </div>
+
+          {totalTablePages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-secondary/40 px-4 py-3 text-xs text-ink-muted">
+              <span className="tabular-nums">
+                Mostrando{' '}
+                <strong className="text-navy">
+                  {pageStart + 1}–{Math.min(pageStart + ADMIN_PAGE_SIZE, filteredDocs.length)}
+                </strong>{' '}
+                de <strong className="text-navy">{filteredDocs.length}</strong> documentos
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={safeTablePage <= 1}
+                  onClick={() => setTablePage((p) => Math.max(1, Math.min(p, totalTablePages) - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Anterior
+                </Button>
+                <span className="px-2 font-medium text-navy tabular-nums">
+                  Página {safeTablePage} de {totalTablePages}
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={safeTablePage >= totalTablePages}
+                  onClick={() => setTablePage((p) => Math.min(totalTablePages, p + 1))}
+                >
+                  Siguiente
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

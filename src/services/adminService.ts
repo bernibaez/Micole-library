@@ -9,7 +9,7 @@ import type {
   LibraryFolder,
   ValidityStatus,
 } from '../types';
-import { normalizeDocumentRow } from './booksService';
+import { fetchAllPagedRows, normalizeDocumentRow } from './booksService';
 
 export async function fetchAdminDashboardStats(): Promise<AdminDashboardStats | null> {
   if (!isSupabaseConfigured || !supabase) return null;
@@ -20,12 +20,17 @@ export async function fetchAdminDashboardStats(): Promise<AdminDashboardStats | 
 
 export async function fetchAdminDocuments(): Promise<Book[]> {
   if (!isSupabaseConfigured || !supabase) return [];
-  const { data, error } = await supabase
-    .from('documents')
-    .select('*')
-    .order('added_at', { ascending: false });
+  const client = supabase;
+  const { data, error } = await fetchAllPagedRows<Record<string, unknown>>((from, to) =>
+    client
+      .from('documents')
+      .select('*')
+      .order('added_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
   if (error) throw error;
-  return (data ?? []).map((row) => normalizeDocumentRow(row as Record<string, unknown>));
+  return data.map((row) => normalizeDocumentRow(row));
 }
 
 export interface UpsertDocumentInput {
@@ -196,8 +201,13 @@ export async function assignDocumentsToFolder(
     patch.category_id = target.category_id;
     patch.subcategory_id = target.subcategory_id ?? null;
   }
-  const { error } = await supabase.from('documents').update(patch).in('id', documentIds);
-  if (error) throw error;
+  const uniqueIds = Array.from(new Set(documentIds.filter(Boolean)));
+  const chunkSize = 100;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const { error } = await supabase.from('documents').update(patch).in('id', chunk);
+    if (error) throw error;
+  }
 }
 
 export async function removeDocumentFromFolder(documentId: string): Promise<void> {

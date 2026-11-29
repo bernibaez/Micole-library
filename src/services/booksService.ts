@@ -83,41 +83,74 @@ export function normalizeDocumentRow(row: Record<string, unknown>): Book {
   };
 }
 
+const SUPABASE_PAGE_SIZE = 1000;
+const SUPABASE_MAX_PAGES = 500;
+
+/**
+ * Pagina automáticamente consultas de Supabase usando .range() en lotes de 1,000
+ * para evitar el tope predeterminado de PostgREST y soportar bibliotecas de miles de libros.
+ */
+export async function fetchAllPagedRows<T>(
+  fetchPage: (
+    from: number,
+    to: number
+  ) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
+  pageSize = SUPABASE_PAGE_SIZE
+): Promise<{ data: T[]; error: { message?: string } | null }> {
+  const all: T[] = [];
+  for (let page = 0; page < SUPABASE_MAX_PAGES; page += 1) {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
+    const res = await fetchPage(from, to);
+    if (res.error) {
+      return { data: all, error: res.error };
+    }
+    const batch = res.data ?? [];
+    all.push(...batch);
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
+  return { data: all, error: null };
+}
+
 export async function fetchBooks(signal?: AbortSignal): Promise<Book[]> {
   if (!isSupabaseConfigured || !supabase) {
     return DEMO_BOOKS;
   }
 
-  let docsQuery = supabase
-    .from('documents')
-    .select('*')
-    .neq('sync_status', 'deleted')
-    .order('added_at', { ascending: false });
+  const client = supabase;
+  const docsRes = await fetchAllPagedRows<Record<string, unknown>>((from, to) => {
+    let q = client
+      .from('documents')
+      .select('*')
+      .neq('sync_status', 'deleted')
+      .order('added_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (signal) q = q.abortSignal(signal);
+    return q;
+  });
 
-  if (signal) {
-    docsQuery = docsQuery.abortSignal(signal);
-  }
-
-  const docsRes = await docsQuery;
   if (!docsRes.error) {
-    return (docsRes.data ?? []).map((row) =>
-      normalizeDocumentRow(row as Record<string, unknown>)
-    );
+    return docsRes.data.map((row) => normalizeDocumentRow(row));
   }
 
   // Fallback no destructivo si aún no se ejecutó la migración 002
-  let legacyQuery = supabase
-    .from('books')
-    .select('*')
-    .eq('published', true)
-    .order('year', { ascending: false });
-  if (signal) legacyQuery = legacyQuery.abortSignal(signal);
+  const legacyRes = await fetchAllPagedRows<Record<string, unknown>>((from, to) => {
+    let q = client
+      .from('books')
+      .select('*')
+      .eq('published', true)
+      .order('year', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (signal) q = q.abortSignal(signal);
+    return q;
+  });
 
-  const legacyRes = await legacyQuery;
   if (legacyRes.error) throw legacyRes.error;
-  return (legacyRes.data ?? []).map((row) =>
-    normalizeDocumentRow(row as Record<string, unknown>)
-  );
+  return legacyRes.data.map((row) => normalizeDocumentRow(row));
 }
 
 export async function fetchBookById(id: string, signal?: AbortSignal): Promise<Book | null> {
@@ -165,20 +198,23 @@ export async function fetchFolders(signal?: AbortSignal): Promise<LibraryFolder[
     return DEFAULT_FOLDERS;
   }
 
-  let query = supabase
-    .from('folders')
-    .select('*')
-    .order('sort_order', { ascending: true })
-    .order('name', { ascending: true });
-  if (signal) {
-    query = query.abortSignal(signal);
-  }
+  const client = supabase;
+  const { data, error } = await fetchAllPagedRows<LibraryFolder>((from, to) => {
+    let q = client
+      .from('folders')
+      .select('*')
+      .order('sort_order', { ascending: true })
+      .order('name', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to);
+    if (signal) q = q.abortSignal(signal);
+    return q;
+  });
 
-  const { data, error } = await query;
-  if (error || !data) {
+  if (error) {
     return [];
   }
-  return data as LibraryFolder[];
+  return data;
 }
 
 export type ResolvedDocumentSource =
